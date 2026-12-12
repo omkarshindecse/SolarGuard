@@ -1,0 +1,6 @@
+{
+  "name": "SolarGuard",
+  "description": "Smart Solar-Powered Crop Protection Management System with live PIR motion simulation, solar battery telemetry, alert management, and agricultural analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
