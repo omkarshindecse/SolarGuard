@@ -27,6 +27,24 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
   const [infoMsg, setInfoMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const parseJsonResponse = async <T,>(res: Response): Promise<T> => {
+    const raw = await res.text();
+    const contentType = res.headers.get('content-type') || '';
+    if (!raw.trim()) {
+      return {} as T;
+    }
+    if (contentType.includes('application/json') || raw.trim().startsWith('{') || raw.trim().startsWith('[')) {
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        throw new Error(`Invalid response from server (${res.status}). Please retry.`);
+      }
+    }
+    throw new Error(
+      `Authentication service returned an unexpected response (${res.status}). Please refresh the page and try again.`
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -41,13 +59,13 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
           credentials: 'same-origin',
           body: JSON.stringify({ email, password }),
         });
-        const data = (await res.json()) as {
+        const data = await parseJsonResponse<{
           error?: string;
           user?: User;
           settings?: UserSettings;
           csrfToken?: string;
           sessionToken?: string;
-        };
+        }>(res);
         if (!res.ok || !data.user) throw new Error(data.error || 'Login failed');
         setSessionData(data.user, data.settings ?? null, data.csrfToken ?? null, data.sessionToken ?? null);
         notify('success', `Welcome back, ${data.user.fullName}`);
@@ -58,13 +76,13 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
           credentials: 'same-origin',
           body: JSON.stringify({ fullName, email, phone, password }),
         });
-        const data = (await res.json()) as {
+        const data = await parseJsonResponse<{
           error?: string;
           user?: User;
           settings?: UserSettings;
           csrfToken?: string;
           sessionToken?: string;
-        };
+        }>(res);
         if (!res.ok || !data.user) throw new Error(data.error || 'Registration failed');
         setSessionData(data.user, data.settings ?? null, data.csrfToken ?? null, data.sessionToken ?? null);
         notify('success', 'Farmer account created successfully.');
@@ -74,11 +92,11 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email }),
         });
-        const data = (await res.json()) as {
+        const data = await parseJsonResponse<{
           error?: string;
           message?: string;
           demoResetToken?: string;
-        };
+        }>(res);
         if (!res.ok) throw new Error(data.error || 'Request failed');
         setInfoMsg(data.message || 'Reset token issued.');
         if (data.demoResetToken) {
@@ -91,7 +109,7 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: resetToken, newPassword: password }),
         });
-        const data = (await res.json()) as { error?: string; message?: string };
+        const data = await parseJsonResponse<{ error?: string; message?: string }>(res);
         if (!res.ok) throw new Error(data.error || 'Reset failed');
         setInfoMsg(data.message || 'Password updated.');
         setPassword('');

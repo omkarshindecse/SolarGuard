@@ -6,7 +6,7 @@ import type {
   ManualOverrideInput,
   SimulationAction,
   SimulationState,
-} from './types';
+} from './types.ts';
 
 export interface PasswordValidationResult {
   valid: boolean;

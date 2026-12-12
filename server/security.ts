@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import type { UserRole } from '../src/shared/types';
+import type { UserRole } from '../src/shared/types.ts';
 
 const SESSION_COOKIE = 'solarguard_sid';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;

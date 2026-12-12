@@ -165,6 +165,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers.set('Authorization', `Bearer ${activeBearer}`);
       }
       const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        throw new Error('Auth check returned non-JSON');
+      }
       const data = (await res.json()) as {
         authenticated: boolean;
         user: User | null;

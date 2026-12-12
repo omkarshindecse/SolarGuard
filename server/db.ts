@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
-import { hashPassword } from './security';
+import { hashPassword } from './security.ts';
 
 const DB_PATH = path.resolve(process.cwd(), 'solarguard.db');
 
