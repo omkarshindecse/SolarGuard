@@ -4,7 +4,6 @@ import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import { db, initDatabase } from './server/db.ts';
 import {
   attachSession,
@@ -49,6 +48,27 @@ const PORT = 3000;
 app.set('trust proxy', 1);
 app.use(cookieParser());
 app.use(express.json({ limit: '2mb' }));
+
+// Reconstruct original /api/... path when Vercel rewrites /api/(.*) -> /api/index?__sg_path=$1
+app.use((req, _res, next) => {
+  const sgPath = req.query?.__sg_path;
+  if (typeof sgPath === 'string') {
+    const cleanPath = sgPath.replace(/^\/+/, '');
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(req.query)) {
+      if (k === '__sg_path') continue;
+      if (Array.isArray(v)) {
+        for (const item of v) params.append(k, String(item));
+      } else if (v !== undefined) {
+        params.append(k, String(v));
+      }
+    }
+    const qs = params.toString();
+    req.url = `/api/${cleanPath}${qs ? `?${qs}` : ''}`;
+  }
+  next();
+});
+
 app.use(attachSession);
 
 // Basic security headers
@@ -2874,6 +2894,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distPath);
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -2891,4 +2912,10 @@ async function startServer() {
   });
 }
 
-startServer();
+export { app };
+export default app;
+
+const isVercel = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
+if (!isVercel) {
+  startServer();
+}

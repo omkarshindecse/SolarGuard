@@ -1,12 +1,34 @@
 import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { hashPassword } from './security.ts';
 
-const DB_PATH = path.resolve(process.cwd(), 'solarguard.db');
+function resolveDbPath(): string {
+  if (process.env.SOLARGUARD_DB_PATH) {
+    return process.env.SOLARGUARD_DB_PATH;
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION) {
+    return path.join(os.tmpdir(), 'solarguard.db');
+  }
+  const localPath = path.resolve(process.cwd(), 'solarguard.db');
+  try {
+    fs.accessSync(path.dirname(localPath), fs.constants.W_OK);
+    return localPath;
+  } catch {
+    return path.join(os.tmpdir(), 'solarguard.db');
+  }
+}
+
+const DB_PATH = resolveDbPath();
 
 export const db = new DatabaseSync(DB_PATH);
 
-db.exec('PRAGMA journal_mode = WAL;');
+try {
+  db.exec('PRAGMA journal_mode = WAL;');
+} catch {
+  // Ignore WAL mode failure on restricted filesystems
+}
 db.exec('PRAGMA foreign_keys = ON;');
 
 export function initDatabase(): void {

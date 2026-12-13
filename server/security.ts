@@ -5,11 +5,28 @@ import type { UserRole } from '../src/shared/types.ts';
 const SESSION_COOKIE = 'solarguard_sid';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Runtime secret derived from env or stable process secret (never hardcoded credential)
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+// Runtime secret derived from env or stable deployment/process secret (never hardcoded credential)
+function resolveSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
+    return process.env.SESSION_SECRET;
+  }
+  if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION) {
+    const scopeSeed = [
+      process.env.VERCEL_PROJECT_ID,
+      process.env.VERCEL_ORG_ID,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      process.env.VERCEL_GIT_REPO_ID,
+      process.env.VERCEL_URL,
+      process.cwd(),
+    ]
+      .filter(Boolean)
+      .join(':');
+    return crypto.createHash('sha256').update(scopeSeed).digest('hex');
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 export interface SessionPayload {
   userId: number;
