@@ -13,6 +13,11 @@ import {
 } from 'lucide-react';
 import { HardwareWorkflow } from './HardwareWorkflow';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  handleStaticFallbackRequest,
+  isStaticFallbackMode,
+  setStaticFallbackMode,
+} from '../utils/localFallbackApi';
 
 interface LandingPageProps {
   onNavigateAuth: (mode: 'login' | 'register') => void;
@@ -67,13 +72,40 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateAuth }) => {
     e.preventDefault();
     setContactStatus({ type: 'submitting' });
     try {
-      const res = await fetch('/api/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(contactForm),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string; message?: string };
-      if (!res.ok) throw new Error(data.error || 'Submission failed');
+      let data: { ok?: boolean; error?: string; message?: string };
+      let ok = true;
+      if (isStaticFallbackMode()) {
+        const fb = await handleStaticFallbackRequest('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(contactForm),
+        });
+        ok = fb.ok;
+        data = fb.body as { ok?: boolean; error?: string; message?: string };
+      } else {
+        const res = await fetch('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(contactForm),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+          setStaticFallbackMode(true);
+          const fb = await handleStaticFallbackRequest('/api/contact', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(contactForm),
+          });
+          ok = fb.ok;
+          data = fb.body as { ok?: boolean; error?: string; message?: string };
+        } else {
+          ok = res.ok;
+          data = contentType.includes('application/json')
+            ? ((await res.json()) as { ok?: boolean; error?: string; message?: string })
+            : { error: `Submission failed (${res.status})` };
+        }
+      }
+      if (!ok) throw new Error(data.error || 'Submission failed');
       setContactStatus({
         type: 'success',
         text: data.message || 'Your message has been sent.',

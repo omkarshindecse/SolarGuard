@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { ArrowLeft, KeyRound, ShieldCheck, Sprout } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { User, UserSettings } from '../shared/types';
+import {
+  handleStaticFallbackRequest,
+  isStaticFallbackMode,
+  setStaticFallbackMode,
+} from '../utils/localFallbackApi';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -45,6 +50,47 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
     );
   };
 
+  const submitAuthRequest = async <T extends { error?: string }>(
+    url: string,
+    payload: Record<string, unknown>,
+    defaultError: string
+  ): Promise<T> => {
+    const runFallback = async (): Promise<T> => {
+      const fb = await handleStaticFallbackRequest(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const fbData = fb.body as T;
+      if (!fb.ok) {
+        throw new Error(fbData?.error || defaultError);
+      }
+      return fbData;
+    };
+
+    if (isStaticFallbackMode()) {
+      return runFallback();
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(payload),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+      setStaticFallbackMode(true);
+      return runFallback();
+    }
+
+    const data = await parseJsonResponse<T>(res);
+    if (!res.ok) {
+      throw new Error(data.error || defaultError);
+    }
+    return data;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -53,64 +99,44 @@ export const AuthPages: React.FC<AuthPagesProps> = ({
 
     try {
       if (mode === 'login') {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ email, password }),
-        });
-        const data = await parseJsonResponse<{
+        const data = await submitAuthRequest<{
           error?: string;
           user?: User;
           settings?: UserSettings;
           csrfToken?: string;
           sessionToken?: string;
-        }>(res);
-        if (!res.ok || !data.user) throw new Error(data.error || 'Login failed');
+        }>('/api/auth/login', { email, password }, 'Login failed');
+        if (!data.user) throw new Error(data.error || 'Login failed');
         setSessionData(data.user, data.settings ?? null, data.csrfToken ?? null, data.sessionToken ?? null);
         notify('success', `Welcome back, ${data.user.fullName}`);
       } else if (mode === 'register') {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ fullName, email, phone, password }),
-        });
-        const data = await parseJsonResponse<{
+        const data = await submitAuthRequest<{
           error?: string;
           user?: User;
           settings?: UserSettings;
           csrfToken?: string;
           sessionToken?: string;
-        }>(res);
-        if (!res.ok || !data.user) throw new Error(data.error || 'Registration failed');
+        }>('/api/auth/register', { fullName, email, phone, password }, 'Registration failed');
+        if (!data.user) throw new Error(data.error || 'Registration failed');
         setSessionData(data.user, data.settings ?? null, data.csrfToken ?? null, data.sessionToken ?? null);
         notify('success', 'Farmer account created successfully.');
       } else if (mode === 'forgot') {
-        const res = await fetch('/api/auth/forgot-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email }),
-        });
-        const data = await parseJsonResponse<{
+        const data = await submitAuthRequest<{
           error?: string;
           message?: string;
           demoResetToken?: string;
-        }>(res);
-        if (!res.ok) throw new Error(data.error || 'Request failed');
+        }>('/api/auth/forgot-password', { email }, 'Request failed');
         setInfoMsg(data.message || 'Reset token issued.');
         if (data.demoResetToken) {
           setIssuedDemoToken(data.demoResetToken);
           setResetToken(data.demoResetToken);
         }
       } else if (mode === 'reset') {
-        const res = await fetch('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: resetToken, newPassword: password }),
-        });
-        const data = await parseJsonResponse<{ error?: string; message?: string }>(res);
-        if (!res.ok) throw new Error(data.error || 'Reset failed');
+        const data = await submitAuthRequest<{ error?: string; message?: string }>(
+          '/api/auth/reset-password',
+          { token: resetToken, newPassword: password },
+          'Reset failed'
+        );
         setInfoMsg(data.message || 'Password updated.');
         setPassword('');
         onChangeMode('login');

@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { translate } from '../i18n/translations';
 import type { LanguageCode, ThemeMode, User, UserSettings } from '../shared/types';
+import {
+  handleStaticFallbackRequest,
+  isStaticFallbackMode,
+  setStaticFallbackMode,
+} from '../utils/localFallbackApi';
 
 export interface ToastMessage {
   id: number;
@@ -111,8 +116,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes((options.method || 'GET').toUpperCase())) {
         headers.set('X-CSRF-Token', csrfToken);
       }
+
+      const runFallback = async (): Promise<T> => {
+        const fb = await handleStaticFallbackRequest(url, { ...options, headers });
+        if (!fb.ok) {
+          if (fb.status === 401) {
+            writeStoredSessionToken(null);
+            setSessionToken(null);
+          }
+          const msg =
+            typeof fb.body === 'object' && fb.body && 'error' in fb.body
+              ? String((fb.body as { error: unknown }).error)
+              : `Request failed (${fb.status})`;
+          throw new Error(msg);
+        }
+        return fb.body as T;
+      };
+
+      if (isStaticFallbackMode()) {
+        return runFallback();
+      }
+
       const res = await fetch(url, { ...options, headers, credentials: 'same-origin' });
       const contentType = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+        setStaticFallbackMode(true);
+        return runFallback();
+      }
+
       const data = contentType.includes('application/json') ? await res.json() : await res.text();
       if (!res.ok) {
         if (res.status === 401) {
@@ -137,45 +168,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (activeBearer) {
         headers.set('Authorization', `Bearer ${activeBearer}`);
       }
+
+      const triggerDownload = (blob: Blob, disposition: string) => {
+        const match = /filename="?([^"]+)"?/i.exec(disposition);
+        const filename = match?.[1] || fallbackFilename;
+        const objectUrl = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      };
+
+      if (isStaticFallbackMode()) {
+        const fb = await handleStaticFallbackRequest(url, { headers });
+        if (!fb.ok) throw new Error(`Download failed (${fb.status})`);
+        const blob = new Blob([fb.rawText ?? ''], { type: 'text/plain;charset=utf-8' });
+        triggerDownload(blob, fb.headers?.['content-disposition'] || '');
+        return;
+      }
+
       const res = await fetch(url, { headers, credentials: 'same-origin' });
+      const contentType = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+        setStaticFallbackMode(true);
+        const fb = await handleStaticFallbackRequest(url, { headers });
+        if (!fb.ok) throw new Error(`Download failed (${fb.status})`);
+        const blob = new Blob([fb.rawText ?? ''], { type: 'text/plain;charset=utf-8' });
+        triggerDownload(blob, fb.headers?.['content-disposition'] || '');
+        return;
+      }
+
       if (!res.ok) {
         throw new Error(`Download failed (${res.status})`);
       }
       const blob = await res.blob();
-      const disposition = res.headers.get('content-disposition') || '';
-      const match = /filename="?([^"]+)"?/i.exec(disposition);
-      const filename = match?.[1] || fallbackFilename;
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = objectUrl;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      triggerDownload(blob, res.headers.get('content-disposition') || '');
     },
     [sessionToken]
   );
 
   const refreshAuth = useCallback(async () => {
-    try {
-      const headers = new Headers();
-      const activeBearer = readStoredSessionToken();
-      if (activeBearer) {
-        headers.set('Authorization', `Bearer ${activeBearer}`);
-      }
-      const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !contentType.includes('application/json')) {
-        throw new Error('Auth check returned non-JSON');
-      }
-      const data = (await res.json()) as {
-        authenticated: boolean;
-        user: User | null;
-        settings: UserSettings | null;
-        csrfToken: string | null;
-        sessionToken?: string | null;
-      };
+    const applyAuthPayload = (data: {
+      authenticated: boolean;
+      user: User | null;
+      settings: UserSettings | null;
+      csrfToken: string | null;
+      sessionToken?: string | null;
+    }) => {
       if (data.authenticated && data.user) {
         setUser(data.user);
         setSettings(data.settings);
@@ -191,6 +233,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         writeStoredSessionToken(null);
         setSessionToken(null);
       }
+    };
+
+    try {
+      const headers = new Headers();
+      const activeBearer = readStoredSessionToken();
+      if (activeBearer) {
+        headers.set('Authorization', `Bearer ${activeBearer}`);
+      }
+
+      if (isStaticFallbackMode()) {
+        const fb = await handleStaticFallbackRequest('/api/auth/me', { headers });
+        applyAuthPayload(
+          fb.body as {
+            authenticated: boolean;
+            user: User | null;
+            settings: UserSettings | null;
+            csrfToken: string | null;
+            sessionToken?: string | null;
+          }
+        );
+        return;
+      }
+
+      const res = await fetch('/api/auth/me', { headers, credentials: 'same-origin' });
+      const contentType = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405) && !contentType.includes('application/json')) {
+        setStaticFallbackMode(true);
+        const fb = await handleStaticFallbackRequest('/api/auth/me', { headers });
+        applyAuthPayload(
+          fb.body as {
+            authenticated: boolean;
+            user: User | null;
+            settings: UserSettings | null;
+            csrfToken: string | null;
+            sessionToken?: string | null;
+          }
+        );
+        return;
+      }
+
+      if (!res.ok || !contentType.includes('application/json')) {
+        throw new Error('Auth check returned non-JSON');
+      }
+      setStaticFallbackMode(false);
+      const data = (await res.json()) as {
+        authenticated: boolean;
+        user: User | null;
+        settings: UserSettings | null;
+        csrfToken: string | null;
+        sessionToken?: string | null;
+      };
+      applyAuthPayload(data);
     } catch {
       setUser(null);
     } finally {
